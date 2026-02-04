@@ -1,0 +1,127 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YRT Route 80 Alert</title>
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  #map { height: 400px; width: 100%; margin-top: 10px; }
+  body { font-family: Arial, sans-serif; padding: 10px; }
+</style>
+</head>
+<body>
+<h2>YRT Route 80 West - Elgin Mills & Leslie Alert</h2>
+<p id="status">Waiting for location...</p>
+<div id="map"></div>
+
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ======= Config =======
+const SERVER_URL = "https://yrt-bus-json.herokuapp.com/buses"; // Pre-made backend server
+const CHECK_INTERVAL_MS = 15000; // 15 seconds
+const STOP_DISTANCE_METERS = 150; // approx distance to trigger 1-stop alert
+
+
+// ======= Notification Stop =======
+const alertStop = { name: "Elgin Mills & Leslie", lat: 43.8915, lon: -79.3580 };
+
+
+// ======= Initialize map =======
+let map = L.map('map').setView([alertStop.lat, alertStop.lon], 14);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+
+// Mark the alert stop
+L.marker([alertStop.lat, alertStop.lon]).addTo(map).bindPopup(alertStop.name).openPopup();
+
+
+// User marker
+let userMarker = L.circleMarker([0,0], { radius: 7, color: 'blue' }).addTo(map);
+
+
+// Bus markers
+let busMarkers = {};
+
+
+// ======= Functions =======
+function getDistance(lat1, lon1, lat2, lon2){
+    const R = 6371e3;
+    const φ1 = lat1 * Math.PI/180;
+    const φ2 = lat2 * Math.PI/180;
+    const Δφ = (lat2-lat1) * Math.PI/180;
+    const Δλ = (lon2-lon1) * Math.PI/180;
+    const a = Math.sin(Δφ/2)**2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ/2)**2;
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
+}
+
+
+// Request notification permission
+if (Notification.permission !== "granted") Notification.requestPermission();
+
+
+async function fetchBusData() {
+    try {
+        const res = await fetch(SERVER_URL);
+        const data = await res.json();
+        return data.buses;
+    } catch(e) {
+        console.error("Error fetching bus data:", e);
+        return [];
+    }
+}
+
+
+function updateBusesOnMap(buses) {
+    buses.forEach(bus => {
+        const id = bus.id;
+        const lat = bus.lat;
+        const lon = bus.lon;
+        if (busMarkers[id]) {
+            busMarkers[id].setLatLng([lat, lon]);
+        } else {
+            busMarkers[id] = L.circleMarker([lat, lon], { radius: 6, color: 'red' }).addTo(map);
+            busMarkers[id].bindPopup(`Bus ${id}`);
+        }
+    });
+}
+
+
+function checkBuses(buses) {
+    buses.forEach(bus => {
+        const distance = getDistance(bus.lat, bus.lon, alertStop.lat, alertStop.lon);
+        if (distance < STOP_DISTANCE_METERS) {
+            new Notification("Bus 80 West is 1 stop away!", { body: `Next stop: ${alertStop.name}` });
+        }
+    });
+}
+
+
+// ======= Main monitoring =======
+navigator.geolocation.watchPosition(async (pos) => {
+    const { latitude, longitude } = pos.coords;
+    document.getElementById('status').textContent = `Your location: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+    userMarker.setLatLng([latitude, longitude]);
+    map.setView([latitude, longitude], 14);
+
+
+    const buses = await fetchBusData();
+    updateBusesOnMap(buses);
+    checkBuses(buses);
+}, err => {
+    console.error(err);
+    document.getElementById('status').textContent = "Location access needed";
+}, { enableHighAccuracy: true });
+
+
+// Optional repeated check
+setInterval(async () => {
+    navigator.geolocation.getCurrentPosition(() => {}, { enableHighAccuracy: true });
+}, CHECK_INTERVAL_MS);
+</script>
+</body>
+</html>
